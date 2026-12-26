@@ -1,0 +1,51 @@
+name: sync-nixos-stable
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Point nixos-stable at latest official stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          version="$(
+            git ls-remote --tags --refs https://github.com/NixOS/nixpkgs.git |
+              awk '{print $2}' |
+              sed 's#refs/tags/##' |
+              grep -E '^[0-9]{2}\.[0-9]{2}$' |
+              sort -V |
+              tail -n1
+          )"
+
+          branch="nixos-$version"
+          sha="$(git ls-remote --heads https://github.com/NixOS/nixpkgs.git \
+            "refs/heads/$branch" | awk '{print $1}')"
+          test -n "$sha"
+
+          api="repos/${GITHUB_REPOSITORY}"
+
+          if current="$(gh api "$api/git/ref/heads/nixos-stable" \
+            --jq .object.sha 2>/dev/null)"; then
+            if [ "$current" = "$sha" ]; then
+              echo "nixos-stable already at $branch ($sha)"
+              exit 0
+            fi
+
+            echo "Moving nixos-stable: $current -> $branch ($sha)"
+            gh api --method PATCH "$api/git/refs/heads/nixos-stable" \
+              -f sha="$sha" -F force=true
+          else
+            echo "Creating nixos-stable at $branch ($sha)"
+            gh api --method POST "$api/git/refs" \
+              -f ref=refs/heads/nixos-stable -f sha="$sha"
+          fi
